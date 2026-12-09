@@ -73,6 +73,10 @@ updating the dependency; see docs/messenger-response-safety.md.
 The DGW WebSocket receiver also caps each decoded incoming message at 32 MiB,
 including fragmented and compressed messages. Preserve this local patch and
 its socket regression tests; see docs/messenger-websocket-safety.md.
+Encrypted-device registration includes a backport of upstream mautrix-meta
+commit 0896a5760af30731437db78f6a06052015216275 (Dec 4, 2026): Meta retired the
+ICDC fetch endpoint, so registration no longer fetches or submits the identity
+list. The backport keeps the 32 MiB response cap above.
 
 Optional Signal support invokes the separately installed signal-cli executable
 over its JSON-RPC interface. signal-cli is an independent GPL-3.0 project by
