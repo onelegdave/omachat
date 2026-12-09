@@ -1,4 +1,37 @@
-# Release handoff: OmaChat 0.6.3
+# Release handoff: OmaChat 0.6.4
+
+Prepared December 9, 2026 from public v0.6.3 at
+`32c02878f7c7a45952a96ad9ae0bc2644976b85f` on branch
+`fix/messenger-icdc-registration`. It includes PR #16 (Google account pairing
+fix and opt-in sign-in diagnostics, #15) with its original commits and the
+maintainer review follow-ups, backports the upstream mautrix-meta fix for the
+retired ICDC fetch endpoint so Messenger pairing works again, and fixes the
+Signal chat-view and Telegram refresh findings from the
+[December 1 Marketplace review](https://github.com/omacom/omarchy-plugin-marketplace/issues/10861#issuecomment-7296794965).
+See the [release notes](history/RELEASE-0.6.4.md) and
+[Marketplace readiness](marketplace-readiness.md).
+
+Current state: implementation and local verification pass on Omarchy 4.6.0,
+Hyprland 0.57.2, Quickshell 0.3.2, Qt 6.12.1, and installed Go 1.27.4. The full
+Go suite and the vendored libgm and Messenger suites pass under the race
+detector (697 top-level tests, 814 including subtests, two intended Signal
+skips), with `go vet`, 80 Node tests, 64 Python tests, the headless QML checks,
+the offline helper build, and plugin validation. The native QML fixtures were
+not run for this release. On December 9 the maintainer paired Google Messages
+with a Google account and paired Messenger on the release code. A multi-hour
+Google session with the browser open was not repeated by the maintainer; the
+contributor's 150-minute VM run is the evidence for it. The Signal and
+Telegram fixes were verified with tests only.
+
+Exact next work: bring this branch to main, then tag and release v0.6.4 from
+main. Then retarget Marketplace request #10861 to the exact release commit and
+reply to the December 1 review. The request currently targets `0b47f8e`, and a
+[December 9 comment](https://github.com/omacom/omarchy-plugin-marketplace/issues/10861#issuecomment-7567461957)
+at that commit notes that the listing still shows standard installation while
+the helper build is mandatory, so the reply should also restate the
+`manual-setup` classification agreed on October 29.
+
+## Previous v0.6.3 handoff (historical)
 
 Prepared November 21, 2026 from public v0.6.2 at
 `61bc1bd60ddfc4d869c7610fbf9063d5a52db9ef` on branch `fix/v0.6.3-candidate`.

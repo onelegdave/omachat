@@ -1,9 +1,12 @@
 # OmaChat documentation
 
-The current stable release is OmaChat v0.6.3, which fixes Google Messages
-conversations sent with nested IDs, adds Telegram sign-in with two-step
-verification, and fixes reopening the pop-out. See the
-[v0.6.3 release notes](history/RELEASE-0.6.3.md). It retains the incoming
+The current stable release is OmaChat v0.6.4, which keeps Google account
+pairings working while the browser is open, adds opt-in Google Messages
+sign-in diagnostics, makes Messenger pairing work again, and fixes remembering
+Signal chat views and Telegram conversations that arrive during a refresh. See
+the [v0.6.4 release notes](history/RELEASE-0.6.4.md). It includes the Google
+Messages nested-ID fix, Telegram two-step verification, and pop-out fix from
+[v0.6.3](history/RELEASE-0.6.3.md). It retains the incoming
 Messenger WebSocket limit from [v0.6.2](history/RELEASE-0.6.2.md) and
 [WebSocket safety](messenger-websocket-safety.md), and the decoded
 Messenger HTTP limits from [v0.6.1](history/RELEASE-0.6.1.md) and

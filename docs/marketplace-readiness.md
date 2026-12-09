@@ -1,5 +1,78 @@
 # Marketplace readiness
 
+## v0.6.4 Google account pairing, Messenger pairing, and review fixes
+
+This candidate builds on v0.6.3 at
+`32c02878f7c7a45952a96ad9ae0bc2644976b85f`. Request #10861 currently targets
+`0b47f8eec1e866dfefc67b24b539263043173a11`, the main branch after merging
+PR #16, which is part of this candidate. It changes no declared capability in
+`manifest.json`, adds no new external program or dependency, and adds no
+network endpoint. It does add a storage location, two IPC methods, and new
+automatic runs of `sqlite3` and `secret-tool`, which OmaChat already used. The
+changes a reviewer should check are:
+
+- **Following the browser's sign-in cookie** (PR #16). For a Google account
+  pairing, the helper checks the modification time of the browser profile's
+  cookie file every minute (of every profile until it knows which one has the
+  session's sign-in). Only when the file changed does it run `sqlite3`
+  read-only and in place on the live file (`mode=ro&immutable=1`, no copy) for
+  Google sign-in cookie metadata and a SHA3 hash of the still-encrypted value.
+  This check never decrypts and never runs `secret-tool`. Previously `sqlite3`
+  read only a 0600 temporary copy, and only on pairing, profile choice, or a
+  refused request. A full read, which copies the database and asks the keyring
+  through `secret-tool` as before, now also runs automatically at startup
+  (5-second limit), after the browser renews `__Secure-1PSIDTS`, and after
+  Google refuses a ping, request, or long poll. Automatic reads run one at a
+  time, give up after 30 seconds, and take cookies only from a profile whose
+  `SID` and `SSID` match the session; after a failed read the per-minute
+  check waits 5 minutes before trying again. See
+  `internal/daemon/cookiefollow.go`, `listenrecovery.go`, `sessioncheck.go`,
+  `authretry.go`, `internal/browser/signin.go`, and
+  [Security](../SECURITY.md).
+- **Opt-in sign-in diagnostics** (PR #16). New IPC methods `setDebugLogging`
+  and `deleteDebugLog` over the existing private socket, a `debugLogging`
+  field in `config.json`, and, only while turned on in Settings > Debug,
+  `~/.local/state/omachat/auth.log` and `auth.log.1` (0600, folder 0700,
+  about 2 MB in total; under `$XDG_STATE_HOME` when set). While on and paired,
+  a separate keyless watcher runs the same read-only `sqlite3` metadata query
+  at most every three minutes. An error response is recorded only as status,
+  action, content type, body length, whether it contains
+  `SESSION_COOKIE_INVALID`, and Set-Cookie names. Response bodies, the
+  `WWW-Authenticate` header, and cookie values are never written. See
+  [Sign-in diagnostics](../SECURITY.md#sign-in-diagnostics).
+- **Vendored libgm.** Two local patches recorded in `NOTICE`: a names-only
+  `CookieObserver` in `pkg/libgm/client.go`, and a `stopped` flag in
+  `client.go` and `longpoll.go` so `Disconnect` stops a long poll before it
+  connects. Connect advances the listen ID before clearing the flag, and the
+  loop checks again after publishing its connection, so a stopped loop cannot
+  resume. Tests: `cookie_observer_backport_test.go` and
+  `disconnect_backport_test.go`.
+- **Vendored mautrix-meta.** A backport of upstream
+  [0896a57](https://github.com/mautrix/meta/commit/0896a5760af30731437db78f6a06052015216275)
+  in `pkg/messagix/e2ee-register.go`: encrypted-device registration no longer
+  fetches or submits the ICDC identity list. The `icdc_fetch` endpoints on
+  `reg-e2ee.facebook.com`, `reg-e2ee.instagram.com`, and `v.whatsapp.net`
+  (`/v2/fb_icdc_fetch`) are removed. The 32 MiB response cap is kept.
+- **[December 1 findings](https://github.com/omacom/omarchy-plugin-marketplace/issues/10861#issuecomment-7296794965).**
+  `SetChatView` in `internal/store/config.go` now accepts Signal;
+  `TestChatViewPersistsForEveryNetwork` in
+  `internal/daemon/chat_view_test.go` covers all five networks through the
+  real daemon dispatch and config store. Telegram `Refresh` in
+  `internal/telegram/backend.go` keeps conversations that appeared after it
+  started; `TestTelegramRefreshKeepsConversationThatArrivesDuringFetch` in
+  `internal/telegram/review_backend_test.go` interleaves an incoming message
+  with a blocked provider fetch and checks the list, messages, and reload.
+
+All existing limits and patches (clipboard, downloads, notifications, previews,
+Messenger HTTP and WebSocket limits, nested-ID backport, `publicsuffix` table
+names) are unchanged. Local verification is listed in the
+[v0.6.4 release notes](history/RELEASE-0.6.4.md). Request #10861 must be
+retargeted to the final public commit after publication is authorized. That
+restarts exact-commit validation and the Automated Security Baseline, and the
+maintainer's source and capability review still applies. The `manual-setup`
+classification agreed on October 29 is unchanged: the helper is still built
+locally. This candidate is not Marketplace-approved.
+
 ## v0.6.3 Google Messages, Telegram sign-in, and pop-out fixes
 
 This candidate builds on v0.6.2 at
