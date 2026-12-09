@@ -317,7 +317,7 @@ func (c *Client) doLongPoll(loggedIn, background bool, onFirstConnect func()) bo
 	}
 
 	errorCount := 1
-	for c.listenID == listenID {
+	for c.listenID == listenID && !c.stopped.Load() { // OmaChat: see Client.stopped
 		err := c.refreshAuthToken(nil)
 		if err != nil {
 			if exhttp.IsNetworkError(err) {
@@ -406,6 +406,14 @@ func (c *Client) doLongPoll(loggedIn, background bool, onFirstConnect func()) bo
 			time.Sleep(time.Duration(sleepSeconds) * time.Second)
 			continue
 		}
+		// OmaChat: a Disconnect while this request was in flight found no
+		// connection to close (see Client.stopped), and a newer loop may have
+		// started since. Stop now rather than after the response has streamed
+		// for minutes, before announcing anything or taking the connection.
+		if c.stopped.Load() || c.listenID != listenID {
+			_ = resp.Body.Close()
+			break
+		}
 		if errorCount > 0 {
 			errorCount = 0
 			if loggedIn {
@@ -414,6 +422,16 @@ func (c *Client) doLongPoll(loggedIn, background bool, onFirstConnect func()) bo
 		}
 		log.Debug().Int("statusCode", resp.StatusCode).Msg("Long polling opened")
 		c.longPollingConn = resp.Body
+		// OmaChat: a Disconnect between the check above and the line above
+		// found no connection to close. Check again now that it is published:
+		// either Disconnect sees the connection, or this sees the flag.
+		if c.stopped.Load() || c.listenID != listenID {
+			if c.longPollingConn == io.Closer(resp.Body) {
+				c.longPollingConn = nil
+			}
+			_ = resp.Body.Close()
+			break
+		}
 		if onFirstConnect != nil {
 			go onFirstConnect()
 			onFirstConnect = nil
