@@ -61,3 +61,24 @@ func TestChatViewRejectsInvalidPreferences(t *testing.T) {
 		t.Fatal("invalid preferences wrote a config file")
 	}
 }
+
+// Every network the helper serves must be able to remember its chat view.
+// Signal was missing from the config store's allowlist, so selecting a Signal
+// conversation failed with "Could not remember chat view".
+func TestChatViewPersistsForEveryNetwork(t *testing.T) {
+	networks := []string{wire.NetworkGMessages, wire.NetworkWhatsApp, wire.NetworkTelegram, wire.NetworkMessenger, wire.NetworkSignal}
+	d := freshSelectionDaemon(t)
+	want := map[string]string{}
+	for _, network := range networks {
+		id := "demo-" + network
+		resp := d.dispatch(context.Background(), wire.Request{Method: wire.MethodSetChatView, Network: network, Params: map[string]any{"lastService": network, "conversationID": id}})
+		if !resp.OK {
+			t.Fatalf("%s: %s", network, resp.Error)
+		}
+		want[network] = id
+		loaded := store.NewConfigStore(d.paths.ConfigFile()).Get()
+		if loaded.LastService != network || !reflect.DeepEqual(loaded.LastConversations, want) {
+			t.Fatalf("%s was not remembered across reload: %+v", network, loaded)
+		}
+	}
+}

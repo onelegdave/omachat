@@ -343,7 +343,7 @@ func (c *ConfigStore) SetUiScale(scale float64) error {
 // cannot overwrite another service's remembered conversation.
 func (c *ConfigStore) SetChatView(network string, conversationID, lastService *string, sidebarCollapsed *bool) error {
 	knownService := func(service string) bool {
-		return service == "gmessages" || service == "whatsapp" || service == "telegram" || service == "messenger"
+		return service == "gmessages" || service == "whatsapp" || service == "telegram" || service == "messenger" || service == "signal"
 	}
 	if lastService != nil && !knownService(*lastService) {
 		return errors.New("unknown last service")

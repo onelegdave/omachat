@@ -1324,6 +1324,14 @@ func (b *Backend) Refresh(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
+	// Conversations known before the provider page is requested. One that
+	// appears later arrived while the page was in flight and is kept below.
+	b.mu.RLock()
+	known := make(map[string]struct{}, len(b.convs))
+	for id := range b.convs {
+		known[id] = struct{}{}
+	}
+	b.mu.RUnlock()
 	dialogs, err := reader.Dialogs(ctx, 50)
 	if err != nil {
 		return err
@@ -1355,8 +1363,37 @@ func (b *Backend) Refresh(ctx context.Context) error {
 	for id, items := range b.messages {
 		msgs[id] = mergeHistory(msgs[id], items)
 	}
-	b.convs, b.order, b.messages = make(map[string]wire.Conversation, len(convs)), order, msgs
+	// A conversation created by a message that arrived during the fetch is not
+	// in the provider page. Keep it, newest first, instead of leaving its
+	// messages without a conversation until a later refresh.
+	fetched := make(map[string]struct{}, len(convs))
+	for _, conv := range convs {
+		fetched[conv.ID] = struct{}{}
+	}
+	var arrived []wire.Conversation
+	for _, id := range b.order {
+		if _, ok := fetched[id]; ok {
+			continue
+		}
+		if _, ok := known[id]; ok {
+			continue
+		}
+		if conv, ok := b.convs[id]; ok {
+			arrived = append(arrived, conv)
+		}
+	}
+	if len(arrived) > 0 {
+		kept := make([]string, 0, len(arrived)+len(order))
+		for _, conv := range arrived {
+			kept = append(kept, conv.ID)
+		}
+		order = append(kept, order...)
+	}
+	b.convs, b.order, b.messages = make(map[string]wire.Conversation, len(convs)+len(arrived)), order, msgs
 	b.avatarKeys = avatarKeys
+	for _, conv := range arrived {
+		b.convs[conv.ID] = conv
+	}
 	for i := range convs {
 		conv := &convs[i]
 		if key := avatarKeys[conv.ID]; key != "" && b.paths != nil {

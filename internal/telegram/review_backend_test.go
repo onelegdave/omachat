@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/rs/zerolog"
+
 	"github.com/onelegdave/omachat/internal/wire"
 )
 
@@ -164,4 +166,47 @@ func TestTelegramMessageIDsRejectPeerIDs(t *testing.T) {
 			t.Fatalf("accepted message ID %d", id)
 		}
 	}
+}
+
+// A message that creates a conversation while Refresh is waiting on the
+// provider must leave that conversation in the list. Refresh used to replace
+// the list with its earlier page and keep only the orphaned messages.
+func TestTelegramRefreshKeepsConversationThatArrivesDuringFetch(t *testing.T) {
+	b, paths, _ := setupTestTelegram(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	m := NewMockClient()
+	m.DialogsFunc = func(context.Context, int) ([]Dialog, error) {
+		close(entered)
+		<-release
+		return []Dialog{{ID: 7, Name: "Alice", Preview: "hello", Timestamp: 20}}, nil
+	}
+	m.MessagesFunc = func(_ context.Context, id int64, _ int) ([]Message, error) {
+		return []Message{{ID: 2, ConversationID: id, Text: "hello", Timestamp: 20}}, nil
+	}
+	b.SetClient(m)
+	// Known before the refresh and absent from the provider page: still dropped.
+	b.AddTestConversation(wire.Conversation{ID: "tg:5", Name: "Gone"})
+	done := make(chan error, 1)
+	go func() { done <- b.Refresh(context.Background()) }()
+	<-entered
+	b.ingestMessage(Message{ID: 1, ConversationID: 9, Text: "new chat", SenderName: "Bob", Timestamp: 30})
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, got []wire.Conversation) {
+		t.Helper()
+		if len(got) != 2 || got[0].ID != "tg:9" || got[1].ID != "tg:7" {
+			t.Fatalf("%s: conversations = %+v", name, got)
+		}
+		if got[0].Preview != "new chat" || !got[0].Unread {
+			t.Fatalf("%s: arrived conversation lost its state: %+v", name, got[0])
+		}
+	}
+	check("live", b.Conversations(10))
+	page, err := b.Messages(context.Background(), wire.MessagesParams{ConversationID: "tg:9"})
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].Text != "new chat" {
+		t.Fatalf("arrived messages: %+v %v", page, err)
+	}
+	check("reloaded", New(zerolog.Nop(), paths, nil).Conversations(10))
 }
