@@ -287,7 +287,11 @@ func TestDiagnosticsNeverLogSecrets(t *testing.T) {
 	d.saveSessionLocked()
 	d.sessionMu.Unlock()
 	handler := d.clientEventHandler(d.client, d.sessionContext())
-	handler(&events.ListenFatalError{Error: events.HTTPError{Action: "polling", Resp: httpResp(401, "text/html"), Body: []byte("<html>" + fresh["OSID"] + "</html>")}})
+	// The body and WWW-Authenticate header also carry a secret the session
+	// does not hold, which scrubbing cannot catch: neither may be logged.
+	fatalResp := httpResp(401, "text/html")
+	fatalResp.Header.Set("WWW-Authenticate", `Bearer error="SENTINELunheldHeader"`)
+	handler(&events.ListenFatalError{Error: events.HTTPError{Action: "polling", Resp: fatalResp, Body: []byte("<html>" + fresh["OSID"] + " SENTINELunheldBody</html>")}})
 	d.setState(wire.StateError, "status echoing "+fresh["APISID"])
 	d.applyDebugLogging(false, "")
 	enableDiag(t, d) // second startup summary reads session.json
@@ -328,9 +332,11 @@ func TestAuthErrorDescriptions(t *testing.T) {
 	wrapped := fmt.Errorf("failed to refresh auth token: %w", googleRequestError(401, googleUnauthBody, "SIDCC=v; Path=/"))
 	f := describeAuthError(wrapped)
 	if f["typed"] != "RequestError" || f["status"] != 401 || f["code"] != int64(16) || f["matched"] != "401" ||
-		f["sessionInvalidMatched"] != false || f["bodyContainsSessionCookieInvalid"] != true || f["body"] != bodyText(googleUnauthBody) {
+		f["sessionInvalidMatched"] != false || f["bodyContainsSessionCookieInvalid"] != true ||
+		f["bodyLen"] != len(googleUnauthBody) || f["contentType"] != "application/json+protobuf" {
 		t.Fatalf("RequestError fields = %v", f)
 	}
+	assertNoRawResponse(t, f)
 	if names, _ := f["setCookieNames"].([]string); len(names) != 1 || names[0] != "SIDCC" {
 		t.Fatalf("set-cookie names = %v", f["setCookieNames"])
 	}
@@ -342,10 +348,13 @@ func TestAuthErrorDescriptions(t *testing.T) {
 	}
 
 	poll := events.HTTPError{Action: "polling", Resp: httpResp(403, "text/html"), Body: []byte("<html>denied</html>")}
+	poll.Resp.Header.Set("WWW-Authenticate", `Bearer realm="SECRETrealm", error="invalid_token"`)
 	f = describeAuthError(poll)
-	if f["typed"] != "HTTPError" || f["status"] != 403 || f["action"] != "polling" || f["body"] != bodyText("<html>denied</html>") || listenWhere(poll) != "longpoll" {
+	if f["typed"] != "HTTPError" || f["status"] != 403 || f["action"] != "polling" || f["bodyLen"] != 19 ||
+		f["contentType"] != "text/html" || f["bodyContainsSessionCookieInvalid"] != false || listenWhere(poll) != "longpoll" {
 		t.Fatalf("long poll fields = %v", f)
 	}
+	assertNoRawResponse(t, f)
 
 	f = describeAuthError(events.HTTPError{Action: "polling"})
 	if f["typed"] != "HTTPError" || !strings.Contains(f["err"].(string), "unprintable") {
@@ -353,14 +362,28 @@ func TestAuthErrorDescriptions(t *testing.T) {
 	}
 
 	f = describeAuthError(events.HTTPError{Resp: httpResp(500, "text/plain"), Body: []byte("oops")})
-	if _, has := f["body"]; has {
-		t.Fatal("bodies are kept only for 401 and 403")
+	if _, has := f["bodyLen"]; has || f["contentType"] != "text/plain" {
+		t.Fatalf("bodies are described only for 401 and 403: %v", f)
 	}
+	assertNoRawResponse(t, f)
 
-	media := &mediaHTTPError{status: 403, contentType: "text/html", body: []byte("<html>no</html>"), bodyLen: 15}
+	media := &mediaHTTPError{status: 403, contentType: "text/html", bodyLen: 15, sessionCookieInvalid: true}
 	f = describeAuthError(fmt.Errorf("download media: %w", media))
-	if f["typed"] != "mediaHTTPError" || f["status"] != 403 || f["matched"] != "403" || f["body"] != bodyText("<html>no</html>") {
+	if f["typed"] != "mediaHTTPError" || f["status"] != 403 || f["matched"] != "403" || f["bodyLen"] != 15 ||
+		f["contentType"] != "text/html" || f["bodyContainsSessionCookieInvalid"] != true {
 		t.Fatalf("media fields = %v", f)
+	}
+	assertNoRawResponse(t, f)
+}
+
+// assertNoRawResponse fails if an error description carries a raw response
+// body or header value rather than the allowlisted fields.
+func assertNoRawResponse(t *testing.T, f logFields) {
+	t.Helper()
+	for _, k := range []string{"body", "bodyEncoding", "truncated", "bodySameAs", "wwwAuthenticate", "headers"} {
+		if _, has := f[k]; has {
+			t.Fatalf("error description keeps %q: %v", k, f)
+		}
 	}
 }
 
@@ -378,7 +401,7 @@ func TestMediaForbiddenChainIsLogged(t *testing.T) {
 	d.cookies.mu.Unlock()
 
 	_, err := withAuthRetryAt(context.Background(), d, "rpc:downloadMedia", func() ([]byte, error) {
-		return nil, &mediaHTTPError{status: 403, contentType: "text/html", body: []byte("<html>expired</html>"), bodyLen: 20}
+		return nil, &mediaHTTPError{status: 403, contentType: "text/html", bodyLen: 20}
 	})
 	if err == nil || err.Error() != "download failed: HTTP 403" {
 		t.Fatalf("error text changed: %v", err)
@@ -386,7 +409,7 @@ func TestMediaForbiddenChainIsLogged(t *testing.T) {
 	entries := readLogEntries(t, logPath)
 	fail := entriesOfKind(entries, "authFailure")
 	if len(fail) != 1 || fail[0]["where"] != "rpc:downloadMedia" || fail[0]["requestUsesCookies"] != false ||
-		fail[0]["matched"] != "403" || fail[0]["typed"] != "mediaHTTPError" || fail[0]["withAuthRetry"] != true || fail[0]["body"] != "<html>expired</html>" {
+		fail[0]["matched"] != "403" || fail[0]["typed"] != "mediaHTTPError" || fail[0]["withAuthRetry"] != true || fail[0]["bodyLen"] != float64(20) || fail[0]["body"] != nil {
 		t.Fatalf("authFailure = %v", fail)
 	}
 	callID := fail[0]["callID"]
@@ -412,7 +435,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestDownloadKeepsErrorBodyOnlyWhileLogging(t *testing.T) {
+func TestDownloadChecksErrorBodyOnlyWhileLogging(t *testing.T) {
 	d, _, _ := newDiagDaemon(t)
 	d.mu.Lock()
 	d.paired = true
@@ -422,7 +445,7 @@ func TestDownloadKeepsErrorBodyOnlyWhileLogging(t *testing.T) {
 	t.Cleanup(func() { mediaHTTP = old })
 	mediaHTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		resp := httpResp(403, "text/html")
-		resp.Body = io.NopCloser(strings.NewReader("<html>forbidden</html>"))
+		resp.Body = io.NopCloser(strings.NewReader("<html>SESSION_COOKIE_INVALID forbidden</html>"))
 		resp.Request = r
 		return resp, nil
 	})}
@@ -431,13 +454,13 @@ func TestDownloadKeepsErrorBodyOnlyWhileLogging(t *testing.T) {
 	if !errors.As(err, &me) {
 		t.Fatalf("download error = %v", err)
 	}
-	if me.body != nil || err.Error() != "download failed: HTTP 403" {
-		t.Fatalf("logging off: err = %v, body = %q", err, me.body)
+	if me.bodyLen != 0 || me.sessionCookieInvalid || err.Error() != "download failed: HTTP 403" {
+		t.Fatalf("logging off: err = %v, fields = %+v", err, me)
 	}
 	enableDiag(t, d)
 	_, err = d.downloadMediaBounded(context.Background(), "media-id", make([]byte, 32))
-	if !errors.As(err, &me) || string(me.body) != "<html>forbidden</html>" || err.Error() != "download failed: HTTP 403" {
-		t.Fatalf("logging on: err = %v, body = %q", err, me.body)
+	if !errors.As(err, &me) || me.bodyLen != 45 || !me.sessionCookieInvalid || err.Error() != "download failed: HTTP 403" {
+		t.Fatalf("logging on: err = %v, fields = %+v", err, me)
 	}
 }
 
@@ -457,7 +480,7 @@ func TestListenEventsAreLoggedEvenWhenIgnored(t *testing.T) {
 
 	entries := readLogEntries(t, logPath)
 	fatal := entriesOfKind(entries, "listenFatal")
-	if len(fatal) != 2 || fatal[0]["ignored"] != "notSyncable" || fatal[0]["where"] != "longpoll" || fatal[0]["body"] != "nope" || fatal[1]["ignored"] != "staleClient" {
+	if len(fatal) != 2 || fatal[0]["ignored"] != "notSyncable" || fatal[0]["where"] != "longpoll" || fatal[0]["bodyLen"] != float64(4) || fatal[0]["body"] != nil || fatal[1]["ignored"] != "staleClient" {
 		t.Fatalf("listenFatal = %v", fatal)
 	}
 	if e := entriesOfKind(entries, "listenTemporary"); len(e) != 1 || e[0]["ignored"] != "notSyncable" {

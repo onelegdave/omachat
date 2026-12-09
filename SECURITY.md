@@ -139,8 +139,11 @@ While it is on, the helper writes `~/.local/state/omachat/auth.log` itself. The
 Google Messages library's own logging never reaches it. It records:
 
 - Google sign-in failures: where they happened, the HTTP status and error text,
-  and, for 401 and 403 responses only, Google's error response as received
-  (up to 64 KiB, deduplicated and rate limited).
+  the response's content type, and the names (not values) of any cookies it
+  sets. For 401 and 403 responses, also the response's length and whether it
+  names `SESSION_COOKIE_INVALID`. The response body and other header values
+  are never written, because scrubbing can only remove the credentials the
+  current session holds. Failures are rate limited.
 - Browser cookie refreshes that OmaChat already performs, the browser profile
   name, and whether they worked.
 - The names of sign-in cookies that changed in OmaChat's session or in the
@@ -150,9 +153,9 @@ Google Messages library's own logging never reaches it. It records:
 
 Cookie and token values are never written; text fields are also scrubbed for
 the live credentials before they are written. Messages, contacts, and phone
-numbers are not recorded. Google's error responses are kept as received and
-can include an IP address or, occasionally, an account name, so review the
-log before sharing it.
+numbers are not recorded. Error and status messages, browser profile names,
+and file paths (which include your user name) are recorded, so review the log
+before sharing it.
 
 While diagnostics are on and Google Messages is paired, the helper checks the
 selected browser profile's cookie file at most every three minutes. When it

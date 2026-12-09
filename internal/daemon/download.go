@@ -82,12 +82,15 @@ func (d *Daemon) downloadMediaBounded(ctx context.Context, mediaID string, key [
 	if res.StatusCode != http.StatusOK {
 		failure := &mediaHTTPError{status: res.StatusCode, contentType: res.Header.Get("Content-Type")}
 		if d.diagOn() && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden) {
-			// Diagnostics only: keep the start of the error response.
-			failure.body, _ = io.ReadAll(io.LimitReader(res.Body, authLogBodyCap))
-			failure.bodyLen = len(failure.body)
+			// Diagnostics only: read the start of the error response to check
+			// it for SESSION_COOKIE_INVALID. Only its length and that result
+			// are kept; the body itself is never stored or logged.
+			body, _ := io.ReadAll(io.LimitReader(res.Body, authLogBodyScanCap))
+			failure.bodyLen = len(body)
 			if res.ContentLength > int64(failure.bodyLen) {
 				failure.bodyLen = int(res.ContentLength)
 			}
+			failure.sessionCookieInvalid = containsFold(body, "SESSION_COOKIE_INVALID")
 		}
 		return nil, failure
 	}

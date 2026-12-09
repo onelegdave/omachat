@@ -155,42 +155,52 @@ func TestAuthLogFingerprintsAreSaltedPerLog(t *testing.T) {
 	}
 }
 
-func TestDescribeBodyCapsAfterEncoding(t *testing.T) {
-	// Characters that JSON escapes six-fold still fit the cap once encoded.
-	body := bytes.Repeat([]byte{0x01}, 200<<10)
-	f := describeBody(body, "text/plain", len(body))
-	enc, _ := json.Marshal(f["body"])
-	if len(enc) > authLogBodyCap || f["truncated"] != true || f["bodyLen"] != len(body) || f["bodyEncoding"] != "text" {
-		t.Fatalf("encoded body %d bytes, fields %v", len(enc), f["truncated"])
+func TestDescribeBodyKeepsOnlyAllowlistedFields(t *testing.T) {
+	body := []byte(`{"error":"SESSION_COOKIE_INVALID","detail":"SECRETbodyVALUE"}`)
+	f := describeBody(body, "application/json", 4096)
+	want := logFields{"bodyLen": 4096, "contentType": "application/json", "bodyContainsSessionCookieInvalid": true}
+	if len(f) != len(want) {
+		t.Fatalf("fields = %v, want exactly %v", f, want)
 	}
-	small := describeBody([]byte(`{"error":"SESSION_COOKIE_INVALID"}`), "application/json", 34)
-	if small["truncated"] != false || small["body"] != bodyText(`{"error":"SESSION_COOKIE_INVALID"}`) || small["bodyContainsSessionCookieInvalid"] != true {
-		t.Fatalf("small body = %v", small)
+	for k, v := range want {
+		if f[k] != v {
+			t.Fatalf("%s = %v, want %v (fields %v)", k, f[k], v, f)
+		}
 	}
-	binary := describeBody([]byte{0xff, 0xfe, 0x00, 0x80}, "application/x-protobuf", 4)
-	if binary["bodyEncoding"] != "base64" || binary["body"] != bodyText("//4AgA==") {
-		t.Fatalf("binary body = %v", binary)
+	for _, k := range []string{"body", "bodyEncoding", "truncated", "bodySameAs"} {
+		if _, has := f[k]; has {
+			t.Fatalf("describeBody kept %q: %v", k, f)
+		}
 	}
-	bigBinary := describeBody(bytes.Repeat([]byte{0xff}, 200<<10), "", 200<<10)
-	if enc, _ := json.Marshal(bigBinary["body"]); len(enc) > authLogBodyCap || bigBinary["truncated"] != true {
-		t.Fatalf("binary body not capped: %d", len(enc))
+	other := describeBody([]byte{0xff, 0xfe, 0x00, 0x80}, "", 4)
+	if len(other) != 2 || other["bodyLen"] != 4 || other["bodyContainsSessionCookieInvalid"] != false {
+		t.Fatalf("binary body fields = %v", other)
 	}
 }
 
-func TestAuthLogDeduplicatesBodies(t *testing.T) {
+func TestAuthLogNeverWritesErrorResponseBodies(t *testing.T) {
 	l, path := newTestAuthLog(t)
 	if err := l.enable(); err != nil {
 		t.Fatal(err)
 	}
+	// A secret the session does not hold, so scrubbing cannot catch it.
+	const secret = "SECRETnotHeldBySession_9f8e7d"
+	body := []byte(`[16,"denied",["SESSION_COOKIE_INVALID","` + secret + `"]]`)
 	for i := 0; i < 2; i++ {
-		l.write("authFailure", describeBody([]byte("same body"), "text/plain", 9))
+		l.write("authFailure", describeBody(body, "application/json+protobuf", len(body)))
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{secret, "denied", `"body"`, "bodySameAs", "bodyEncoding"} {
+		if bytes.Contains(data, []byte(s)) {
+			t.Fatalf("log contains %q: %s", s, data)
+		}
 	}
 	entries := readLogEntries(t, path)
-	if entries[0]["body"] != "same body" || entries[1]["body"] != nil || entries[1]["bodySameAs"] != entries[0]["seq"] {
+	if len(entries) != 2 || entries[1]["bodyLen"] != float64(len(body)) || entries[1]["bodyContainsSessionCookieInvalid"] != true {
 		t.Fatalf("entries = %v", entries)
-	}
-	if _, has := entries[0]["_bodyHash"]; has {
-		t.Fatal("internal hash leaked into the log")
 	}
 }
 

@@ -1302,7 +1302,7 @@ Flickable {
         model: [
           {heading: false, text: "Turn this on if Google Messages keeps asking you to pair again. While it's on, OmaChat keeps a log of Google Messages sign-in activity on this computer, so the cause can be found and fixed. It covers Google Messages only, and it's off unless you turn it on."},
           {heading: true, text: "What it records"},
-          {heading: false, text: "• When Google rejects a sign-in or request: the time, which part of OmaChat was affected, the error message, and Google's full error response.\n• When OmaChat reads Google sign-in cookies from your browser: the browser profile name, and whether it worked.\n• Which Google sign-in cookies changed and when, both in OmaChat and in your browser. It records short fingerprints, not the cookies. A fingerprint is a one-way scramble: it shows when a cookie changes, but the cookie can't be recovered from it.\n• Connection and pairing changes, such as connecting, disconnected or needing to pair again, with the status messages OmaChat shows.\n• Some file locations, which include your user name."},
+          {heading: false, text: "• When Google rejects a sign-in or request: the time, which part of OmaChat was affected, the error message, the HTTP status, and the size and type of Google's response. Google's full response is not saved.\n• When OmaChat reads Google sign-in cookies from your browser: the browser profile name, and whether it worked.\n• Which Google sign-in cookies changed and when, both in OmaChat and in your browser. It records short fingerprints, not the cookies. A fingerprint is a one-way scramble: it shows when a cookie changes, but the cookie can't be recovered from it.\n• Connection and pairing changes, such as connecting, disconnected or needing to pair again, with the status messages OmaChat shows.\n• Some file locations, which include your user name."},
           {heading: true, text: "It also watches your browser"},
           {heading: false, text: "While this is on and Google Messages is paired, OmaChat checks your selected browser profile every few minutes to see when Google renewed your sign-in cookies. It reads only their dates, sizes and scrambled fingerprints. It doesn't unlock your keyring, doesn't decrypt anything, and doesn't use what it reads."},
           {heading: true, text: "What it never records"},
@@ -1310,7 +1310,7 @@ Flickable {
           {heading: true, text: "Where it's kept"},
           {heading: false, text: "In the log file shown below. Only your user account can open it, though programs running as you, and the system administrator, can too. It is limited to about 2 MB and replaces its oldest entries as it grows."},
           {heading: true, text: "Before sharing it"},
-          {heading: false, text: "Google's error responses are saved as received. Some are web pages that can include your IP address, and occasionally one may name your account. Read the log before posting it anywhere public."},
+          {heading: false, text: "The log doesn't save Google's full responses, but error and status messages, browser profile names and file locations can still be personal. Read the log before posting it anywhere public."},
           {heading: false, text: "Turning this off stops logging immediately. Your existing log stays until you choose Delete log."}
         ]
         Text {

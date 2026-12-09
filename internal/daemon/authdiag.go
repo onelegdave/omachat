@@ -87,8 +87,6 @@ func scrubValue(v any, secrets []string) any {
 	switch t := v.(type) {
 	case string:
 		return scrubString(t, secrets)
-	case bodyText:
-		return bodyText(scrubString(string(t), secrets))
 	case []string:
 		out := make([]string, len(t))
 		for i, s := range t {
@@ -336,7 +334,7 @@ func describeAuthError(err error) (f logFields) {
 		f["typed"] = "mediaHTTPError"
 		f["status"] = mediaErr.status
 		if mediaErr.status == http.StatusUnauthorized || mediaErr.status == http.StatusForbidden {
-			for k, v := range describeBody(mediaErr.body, mediaErr.contentType, mediaErr.bodyLen) {
+			for k, v := range describeResponse(mediaErr.contentType, mediaErr.bodyLen, mediaErr.sessionCookieInvalid) {
 				f[k] = v
 			}
 		} else if mediaErr.contentType != "" {
@@ -378,9 +376,8 @@ func addHTTPErrorFields(f logFields, he events.HTTPError) {
 	}
 	f["status"] = he.Resp.StatusCode
 	ct := he.Resp.Header.Get("Content-Type")
-	if v := he.Resp.Header.Get("WWW-Authenticate"); v != "" {
-		f["wwwAuthenticate"] = v
-	}
+	// Header values other than Content-Type are never logged; Set-Cookie
+	// contributes its cookie names only.
 	if names := setCookieNames(he.Resp.Header); len(names) > 0 {
 		f["setCookieNames"] = names
 	}
@@ -762,11 +759,12 @@ func (d *Daemon) diagStartupConnectFailed(err error) {
 
 // mediaHTTPError is a failed attachment download. Its text is exactly what
 // the download path has always returned; the extra fields are diagnostics.
+// The response body itself is never kept.
 type mediaHTTPError struct {
-	status      int
-	contentType string
-	body        []byte
-	bodyLen     int
+	status               int
+	contentType          string
+	bodyLen              int
+	sessionCookieInvalid bool
 }
 
 func (e *mediaHTTPError) Error() string {

@@ -60,6 +60,18 @@ func DefaultSQLiteRunner(ctx context.Context, dbURI, query string) ([]byte, erro
 
 // ReadOnlyURI opens the live cookie database read-only without taking locks
 // or writing a journal, so no copy of the database is made.
+//
+// immutable=1 is deliberate. The browser holds a lock on its live Cookies
+// file (which is why ExtractGoogleCookiesContext reads a private copy), and
+// mode=ro alone would still try to take a shared lock and fail. Skipping
+// locks means SQLite may return stale or inconsistent rows if the browser
+// writes while sqlite3 reads. That is tolerable because this read only ever
+// yields metadata and a hash of the encrypted value, never a cookie OmaChat
+// uses: a failed read is retried at the cookie follower's next check (the
+// file time is not recorded); a wrong hash costs one extra refreshSameAccount,
+// which reads the cookies from a copy; a missed renewal is caught at the next
+// file change, or by withAuthRetry refreshing after Google refuses a request.
+// The diagnostics watcher and refresh entries only record what was read.
 func ReadOnlyURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: path}).String() + "?mode=ro&immutable=1"
 }

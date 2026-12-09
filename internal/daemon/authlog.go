@@ -3,7 +3,6 @@ package daemon
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,14 +20,18 @@ import (
 // by the helper, and never receives libgm's own logging. Cookie and token
 // values are reduced to salted fingerprints before they reach it, and every
 // text field is scrubbed for the live credentials before it is written.
+// Error responses are described by allowlisted fields only (status, action,
+// content type, length, whether the body names SESSION_COOKIE_INVALID, and
+// Set-Cookie names); raw response bodies and header values are never logged,
+// since scrubbing only removes credentials the current session holds.
 
 const (
-	authLogMaxBytes  = 1 << 20  // rotate to auth.log.1 past this size
-	authLogBodyCap   = 64 << 10 // largest error response kept, after encoding
-	authLogFieldCap  = 4 << 10  // largest ordinary text field
-	authLogMaxLine   = 96 << 10 // largest single entry, after encoding
-	authLogFPHexLen  = 8
-	authLogFPNoValue = "-"
+	authLogMaxBytes    = 1 << 20  // rotate to auth.log.1 past this size
+	authLogBodyScanCap = 64 << 10 // most of an error response read to check it; never logged
+	authLogFieldCap    = 4 << 10  // largest ordinary text field
+	authLogMaxLine     = 96 << 10 // largest single entry, after encoding
+	authLogFPHexLen    = 8
+	authLogFPNoValue   = "-"
 )
 
 // logFields is one entry's payload. Values must be JSON-encodable.
@@ -37,10 +40,6 @@ type logFields map[string]any
 // fingerprint is a salted, truncated SHA-256 of a secret. Only authLog.fp
 // produces one; raw secrets are never placed in log fields.
 type fingerprint string
-
-// bodyText is an already-capped error response; it is exempt from the
-// ordinary field cap.
-type bodyText string
 
 type logSalt struct {
 	salt  []byte
@@ -62,12 +61,11 @@ type authLog struct {
 	enabled atomic.Bool
 	salt    atomic.Pointer[logSalt]
 
-	mu     sync.Mutex
-	f      *os.File
-	size   int64
-	seq    uint64
-	bodies map[[32]byte]uint64
-	rate   map[string]*rateWindow
+	mu   sync.Mutex
+	f    *os.File
+	size int64
+	seq  uint64
+	rate map[string]*rateWindow
 }
 
 func newAuthLog(path string, pathErr error) *authLog {
@@ -148,7 +146,6 @@ func (l *authLog) enable() error {
 		}
 		l.f, l.size = f, size
 		l.newSalt()
-		l.bodies = make(map[[32]byte]uint64)
 		l.rate = make(map[string]*rateWindow)
 	}
 	l.enabled.Store(true)
@@ -185,7 +182,6 @@ func (l *authLog) remove() (bool, error) {
 		}
 	}
 	l.newSalt()
-	l.bodies = make(map[[32]byte]uint64)
 	l.rate = make(map[string]*rateWindow)
 	if !l.enabled.Load() {
 		return false, firstErr
@@ -248,22 +244,7 @@ func (l *authLog) writeLocked(kind string, fields logFields) {
 	l.seq++
 	entry := make(map[string]any, len(fields)+4)
 	for k, v := range fields {
-		if k == "_bodyHash" {
-			continue
-		}
 		entry[k] = capField(v)
-	}
-	if hash, ok := fields["_bodyHash"].([32]byte); ok {
-		if earlier, seen := l.bodies[hash]; seen {
-			delete(entry, "body")
-			delete(entry, "bodyEncoding")
-			entry["bodySameAs"] = earlier
-		} else {
-			if l.bodies == nil {
-				l.bodies = make(map[[32]byte]uint64)
-			}
-			l.bodies[hash] = l.seq
-		}
 	}
 	entry["t"] = l.now().UTC().Format(time.RFC3339Nano)
 	entry["seq"] = l.seq
@@ -297,8 +278,6 @@ func (l *authLog) rotateLocked() {
 		return
 	}
 	l.f, l.size = f, size
-	// Earlier entries now live in auth.log.1; keep later references local.
-	l.bodies = make(map[[32]byte]uint64)
 }
 
 func capString(s string) string {
@@ -325,9 +304,6 @@ func capField(v any) any {
 	case logFields:
 		out := make(logFields, len(t))
 		for k, inner := range t {
-			if k == "_bodyHash" {
-				continue
-			}
 			out[k] = capField(inner)
 		}
 		return out
@@ -342,50 +318,22 @@ func capField(v any) any {
 	}
 }
 
-func jsonLen(s string) int {
-	b, _ := json.Marshal(s)
-	return len(b)
+// describeBody describes an error response by allowlisted fields only: its
+// length, content type, and whether it names SESSION_COOKIE_INVALID. The body
+// itself is never logged; people paste this log into public issues, and the
+// scrubber only knows the credentials the current session holds.
+func describeBody(body []byte, contentType string, knownLen int) logFields {
+	return describeResponse(contentType, knownLen, containsFold(body, "SESSION_COOKIE_INVALID"))
 }
 
-// describeBody keeps an error response up to authLogBodyCap after encoding.
-// Valid UTF-8 is kept as text; anything else is base64-encoded.
-func describeBody(body []byte, contentType string, knownLen int) logFields {
-	f := logFields{"bodyLen": knownLen}
+// describeResponse is describeBody for a response whose body was already
+// checked and dropped.
+func describeResponse(contentType string, bodyLen int, sessionCookieInvalid bool) logFields {
+	f := logFields{"bodyLen": bodyLen}
 	if contentType != "" {
 		f["contentType"] = contentType
 	}
-	f["bodyContainsSessionCookieInvalid"] = containsFold(body, "SESSION_COOKIE_INVALID")
-	if len(body) == 0 {
-		return f
-	}
-	truncated := knownLen > len(body)
-	if utf8.Valid(body) {
-		text := string(body)
-		for jsonLen(text) > authLogBodyCap {
-			cut := len(text)*authLogBodyCap/jsonLen(text) - 8
-			if cut < 0 {
-				cut = 0
-			}
-			for cut > 0 && !utf8.RuneStart(text[cut]) {
-				cut--
-			}
-			text = text[:cut]
-			truncated = true
-		}
-		f["body"] = bodyText(text)
-		f["bodyEncoding"] = "text"
-	} else {
-		raw := body
-		// Leave room for the JSON quotes around the base64 text.
-		if max := (authLogBodyCap - 2) / 4 * 3; len(raw) > max {
-			raw = raw[:max]
-			truncated = true
-		}
-		f["body"] = bodyText(base64.StdEncoding.EncodeToString(raw))
-		f["bodyEncoding"] = "base64"
-	}
-	f["truncated"] = truncated
-	f["_bodyHash"] = sha256.Sum256(body)
+	f["bodyContainsSessionCookieInvalid"] = sessionCookieInvalid
 	return f
 }
 

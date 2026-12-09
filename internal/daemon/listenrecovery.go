@@ -91,6 +91,14 @@ func (d *Daemon) recoverListen(ctx context.Context, c *libgm.Client, refused str
 		if !waitContext(ctx, delay) || !d.recoveryStillWanted(c) {
 			return
 		}
+		// Reconnect takes no context, so an unpair or new pairing that lands
+		// while it runs is only noticed once it returns. That is deliberate
+		// and safe: Reconnect only makes a token refresh request, bounded by
+		// libgm's HTTP client timeout, before starting the long poll, and the
+		// check right after it disconnects c whenever ctx ended or c is no
+		// longer the paired session's client, so a reconnect that finishes
+		// late cannot leave a hidden client polling Google (libgm stops the
+		// long poll even if Disconnect lands before it connects).
 		err := reconnect(c)
 		if ctx.Err() != nil || !d.recoveryStillWanted(c) {
 			// Unpaired, replaced by a new pairing, or required to pair while

@@ -40,6 +40,7 @@ class ProductClaimsTest(unittest.TestCase):
         config = (ROOT / "internal/store/config.go").read_text()
         signin = (ROOT / "internal/browser/signin.go").read_text()
         authlog = (ROOT / "internal/daemon/authlog.go").read_text()
+        authdiag = (ROOT / "internal/daemon/authdiag.go").read_text()
         # Off by default, everywhere it is described.
         self.assertIn('DebugLogging bool `json:"debugLogging,omitempty"`', config)
         self.assertIn("property bool debugLogging: false", settings)
@@ -52,11 +53,14 @@ class ProductClaimsTest(unittest.TestCase):
         self.assertNotIn("decrypt", signin.replace("never decrypts", "").replace("never decrypted", ""))
         self.assertIn('"?mode=ro&immutable=1"', signin)
         # Size and location claims match the implementation.
-        self.assertIn("authLogMaxBytes  = 1 << 20", authlog)
+        self.assertRegex(authlog, r"authLogMaxBytes\s+= 1 << 20")
         self.assertIn("about 2 MB", settings)
         self.assertIn("about 2 MB", security)
-        self.assertIn("authLogBodyCap   = 64 << 10", authlog)
-        self.assertIn("up to 64 KiB", security)
+        # Error responses are described by allowlisted fields, never stored.
+        self.assertNotIn('f["body"]', authlog + authdiag)
+        self.assertNotIn("wwwAuthenticate", authdiag)
+        self.assertIn("response body and other header values\n  are never written", security)
+        self.assertIn("Google's full response is not saved.", settings)
         for text in (security, guide):
             self.assertIn("~/.local/state/omachat/auth.log", text)
 
