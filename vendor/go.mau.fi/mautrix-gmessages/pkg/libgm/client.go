@@ -170,7 +170,9 @@ type Client struct {
 	disconnecting   bool
 	// OmaChat: set by Disconnect and cleared by Connect. The long-poll loop
 	// checks it, so a Disconnect that lands before the first poll response
-	// (when longPollingConn is still nil) still stops the loop.
+	// (when longPollingConn is still nil) still stops the loop. Connect
+	// clears it through clearStopped, which first retires the loops that
+	// Disconnect asked to stop.
 	stopped atomic.Bool
 
 	pingInterval             time.Duration
@@ -279,7 +281,7 @@ func (c *Client) Connect() error {
 		return fmt.Errorf("not logged in")
 	}
 
-	c.stopped.Store(false) // OmaChat: see Client.stopped
+	c.clearStopped() // OmaChat: see Client.stopped
 	err := c.refreshAuthToken(nil)
 	if err != nil {
 		return fmt.Errorf("failed to refresh auth token: %w", err)
@@ -302,7 +304,7 @@ func (c *Client) ConnectBackground() error {
 	} else if c.AuthData.Browser == nil {
 		return fmt.Errorf("not logged in")
 	}
-	c.stopped.Store(false) // OmaChat: see Client.stopped
+	c.clearStopped() // OmaChat: see Client.stopped
 	cleanExit := c.doLongPoll(true, true, nil)
 	c.sessionHandler.sendAckRequest()
 	if !cleanExit {
@@ -353,6 +355,17 @@ func (c *Client) postConnect() {
 		return
 	}
 	c.Logger.Debug().Bool("bugle_default", bugleRes.Success).Msg("Got is bugle default response on connect")
+}
+
+// OmaChat: clearStopped lets a new connection start after Disconnect. A loop
+// that Disconnect asked to stop may still be waiting for its poll response.
+// Advancing listenID before clearing the flag keeps that loop stopped, so it
+// cannot carry on beside the loop the caller is about to start.
+func (c *Client) clearStopped() {
+	if c.stopped.Load() {
+		c.listenID++
+		c.stopped.Store(false)
+	}
 }
 
 func (c *Client) Disconnect() {

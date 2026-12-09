@@ -38,7 +38,10 @@ when updating the vendored dependency.
 It also includes a local patch in pkg/libgm/client.go and longpoll.go: Client has
 a stopped flag that Disconnect sets and Connect and ConnectBackground clear, and
 the long-poll loop checks it, including right after a poll response arrives
-(where it also stops if a newer loop has started). Without it, a
+(where it also stops if a newer loop has started) and again once the
+connection is published. Connect and ConnectBackground advance the listen ID
+before clearing the flag, so a loop that Disconnect stopped cannot resume
+beside the new one. Without it, a
 Disconnect made while the first poll request is still in flight closes nothing,
 and the loop keeps polling. OmaChat relies on it when it reconnects a session in
 place. The patch and its tests (disconnect_backport_test.go) must be preserved

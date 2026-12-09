@@ -422,6 +422,16 @@ func (c *Client) doLongPoll(loggedIn, background bool, onFirstConnect func()) bo
 		}
 		log.Debug().Int("statusCode", resp.StatusCode).Msg("Long polling opened")
 		c.longPollingConn = resp.Body
+		// OmaChat: a Disconnect between the check above and the line above
+		// found no connection to close. Check again now that it is published:
+		// either Disconnect sees the connection, or this sees the flag.
+		if c.stopped.Load() || c.listenID != listenID {
+			if c.longPollingConn == io.Closer(resp.Body) {
+				c.longPollingConn = nil
+			}
+			_ = resp.Body.Close()
+			break
+		}
 		if onFirstConnect != nil {
 			go onFirstConnect()
 			onFirstConnect = nil
